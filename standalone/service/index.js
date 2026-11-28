@@ -9,8 +9,8 @@ const fetch = require('node-fetch');
 const cobaltSetup = require('./utils/cobaltSetup.js');
 const startServer = require('./utils/cobaltProxyServer.js');
 const URL = require('url');
-const path = require('path');
 const injector = require('./utils/injector.js');
+const { log, lines: logLines, version: serviceVersion } = require('./utils/log.js');
 
 app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -22,25 +22,87 @@ app.use((req, res, next) => {
     next();
 });
 
+// Version only, without asking the TV about developer mode (used on Tizen 9 and 10).
+app.get('/tizentube/version', (req, res) => {
+    res.json({ serviceVersion });
+});
+
 app.get('/tizentube/getState', (req, res) => {
     injector.canConnectToDaemon().then(r => {
+        r.serviceVersion = serviceVersion;
         res.json(r);
     });
 });
 
+// YouTube is closing the app. The proxied page has no tizen API, so YouTube calls window.close(),
+// and on Tizen 10 that can freeze the app (still running, on screen or hidden) until the TV
+// restarts. The page hook doesn't call window.close(); the app is closed here through the TV's
+// REST API instead, the same way the TV closes apps itself.
+let closing = false;
+app.get('/tizentube/exiting', (req, res) => {
+    res.end();
+    log('page: YouTube is closing the app (' + String(req.query.how || '?').slice(0, 40) + ')');
+    if (closing) return;
+    closing = true;
+    setTimeout(() => {
+        injector.closeApp()
+            .then(() => new Promise(r => setTimeout(r, 1500)))
+            .then(() => injector.appState())
+            .then(s => log('app after close: running ' + s.running + ', visible ' + s.visible))
+            .catch(() => { })
+            .then(() => { closing = false; });
+    }, 200);
+});
+
+app.get('/tizentube/log', (req, res) => {
+    res.json(logLines);
+});
+
+// The page asks for this and then exits. Like TizenBrew, wait a moment for it to close and then
+// relaunch it in debug mode. The old code polled getAppsContext every 50 ms until the app was gone,
+// which may never happen on Tizen 10 (a closed app can stay listed) and kept the service busy.
+let debuggerPending = false;
 app.get('/tizentube/debugger', (req, res) => {
     const args = req.originalUrl.split('?')[1] || '';
-    const interval = setInterval(() => {
-        tizen.application.getAppsContext((appsContext) => {
-            const packageId = tizen.application.getAppInfo().packageId;
-            const app = appsContext.find(app => app.appId === `${packageId}.TizenTubeStandalone`);
-            if (!app) {
-                injector.startDebugger(args);
-                clearInterval(interval)
-            }
-        });
-    }, 50);
+    res.json({ ok: !debuggerPending });
+    if (debuggerPending) return log('debugger: already pending, ignored');
+    debuggerPending = true;
+    log('debugger: page asked for debug relaunch');
+    setTimeout(() => {
+        injector.startDebugger(args).then(started => {
+            log('debugger: ' + (started ? 'relaunch requested' : 'developer mode not usable'));
+        }).catch(e => log('debugger: failed: ' + (e && e.message || e)))
+          .then(() => setTimeout(() => { debuggerPending = false; }, 15000));
+    }, 1000);
 });
+
+// Added to the proxied YouTube page: tells the service when YouTube closes the app (window.close,
+// or exit/hide of the Tizen application if tizen is available on the page).
+const pageHooks = `<script>(function () {
+    function exiting(how) {
+        try { var x = new XMLHttpRequest(); x.open('GET', '/tizentube/exiting?how=' + encodeURIComponent(how), false); x.send(); } catch (e) { }
+    }
+    // Don't call the real window.close(): it can freeze the app on Tizen 10. The service closes it.
+    window.close = function () { exiting('window.close'); };
+    function hook() {
+        if (typeof tizen === 'undefined' || !tizen.application) return false;
+        try {
+            var A = tizen.application.getCurrentApplication(), P = Object.getPrototypeOf(A);
+            ['exit', 'hide'].forEach(function (n) {
+                var o = P[n] || A[n];
+                if (typeof o !== 'function') return;
+                var w = function () { exiting('app.' + n); return o.apply(this, arguments); };
+                try { P[n] = w; } catch (e) { }
+                try { A[n] = w; } catch (e) { }
+            });
+        } catch (e) { }
+        return true;
+    }
+    if (!hook()) {
+        var t = setInterval(function () { if (hook()) clearInterval(t); }, 500);
+        setTimeout(function () { clearInterval(t); }, 20000);
+    }
+})();</script>`;
 
 app.all('*', (req, res) => {
     const isCorsBypass = req.path.indexOf('/cors-bypass/') === 0;
@@ -139,7 +201,9 @@ app.all('*', (req, res) => {
 
                 return response.text().then((text) => {
                     if (req.url.indexOf('/tv') === 0 && req.url.indexOf('/tv_config') === -1) {
+                        log('proxy: served ' + req.url.split('?')[0] + ' with the userscript');
                         // Insert the userscript for TizenTube
+                        text += pageHooks;
                         text += `<script src="https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js?ver=${Date.now()}"></script>`;
                     }
 
@@ -187,6 +251,7 @@ app.all('*', (req, res) => {
         })
         .catch((error) => {
             console.error(`Proxy Error for [${targetUrl}]: ${error}`);
+            log('proxy error: ' + String(targetUrl).slice(0, 100) + ': ' + error);
             console.error(error.stack)
             if (!res.headersSent) {
                 res.status(500).send('Proxy Connection Broken');
@@ -194,15 +259,38 @@ app.all('*', (req, res) => {
         });
 });
 
-app.listen(PORT, '127.0.0.1');
+app.listen(PORT, '127.0.0.1', () => log('listening on ' + PORT));
+
+process.on('uncaughtException', e => log('uncaught: ' + (e && e.stack || e)));
 
 
-if (cobaltSetup()) {
-    startServer();
-} else {
-    // Start the DIAL server
-    global.isTizenTube = true;
-    require(path.join(__dirname, '../../../dist/service.js'));
+// The build without Cobalt (TizenTubeOld / TizenTube-Tizen9-10) has no nativeID metadata. It never
+// opens Cobalt, so don't copy Cobalt's content or run the Cobalt proxy on 8101 there.
+function isCobaltBuild() {
+    try {
+        const appId = tizen.application.getAppInfo().packageId + '.TizenTubeStandalone';
+        return tizen.application.getAppMetaData(appId)
+            .some(m => m.key === 'http://samsung.com/tv/metadata/nativeID');
+    } catch (e) {
+        log('metadata check failed, assuming Cobalt build: ' + (e && e.message || e));
+        return true;
+    }
+}
+
+try {
+    const cobaltBuild = isCobaltBuild();
+    log(cobaltBuild ? 'Cobalt build' : 'build without Cobalt, skipping Cobalt setup');
+    if (cobaltBuild && cobaltSetup()) {
+        log('cobalt content ready, starting proxy on 8101');
+        startServer();
+    } else {
+        // The DIAL server (../../../dist/service.js) is built outside standalone/ and never ends up
+        // in the .wgt, and the bundler baked the build machine's absolute path into this require,
+        // so it could never load. Leave it out instead of failing on it.
+        log('Cobalt not used; DIAL server is not part of the standalone build');
+    }
+} catch (e) {
+    log('setup failed: ' + (e && e.message || e));
 }
 
 // To avoid issues on newer versions of Tizen.

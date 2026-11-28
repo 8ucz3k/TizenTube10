@@ -64,7 +64,22 @@
 
         const serviceId = pkgId + ".StandaloneService";
 
-        function useInjectorOrProxy() {
+        // On-screen status, so a test on the TV shows where it stops.
+        const pageStartedAt = Date.now();
+        function setStatus(text) {
+            const el = document.getElementById('tt-status');
+            if (el) el.textContent = text;
+        }
+        function showServiceLog() {
+            fetch('http://localhost:8100/tizentube/log').then(r => r.json()).then(lines => {
+                const el = document.getElementById('tt-log');
+                if (el) el.textContent = lines.slice(-12).join('\n');
+            }).catch(() => {});
+        }
+        setInterval(function () { if (Date.now() - pageStartedAt > 6000) showServiceLog(); }, 2000);
+
+        function useInjectorOrProxy(tries) {
+            tries = tries || 0;
             const data = tizen.application.getCurrentApplication().getRequestedAppControl().appControl.data;
             let args;
             try {
@@ -73,14 +88,58 @@
             } catch (e) {
                 // Do nothing.
             }
-            fetch('http://localhost:8100/tizentube/getState')
+            const proxyUrl = `http://localhost:8100/tv?additionalDataUrl=http%3A%2F%2Flocalhost%3A8100%2Fdial%2Fapps%2FYouTube${args ? `&${args}` : ''}`;
+
+            if (!tries) setStatus(platformMajor() >= 9 ? 'Checking the TizenTube service…' : 'Checking developer mode…');
+            fetch(platformMajor() >= 9 ? 'http://localhost:8100/tizentube/version' : 'http://localhost:8100/tizentube/getState')
                 .then(r => r.json())
                 .then(res => {
-                    if (res.canConnectToDaemon && !res.isConnecting) {
-                        fetch(`http://localhost:8100/tizentube/debugger${args ? `?${args}` : ''}`);
-                        tizen.application.getCurrentApplication().exit();
-                    } else if (!res.canConnectToDaemon) location.href = `http://localhost:8100/tv?additionalDataUrl=http%3A%2F%2Flocalhost%3A8100%2Fdial%2Fapps%2FYouTube${args ? `&${args}` : ''}`
-                }).catch(() => window.location.reload());
+                    // After an update the TV can keep the old service running; it only restarts
+                    // with the TV, and stopping it from here can hang the TV's web runtime.
+                    const appVersion = tizen.application.getCurrentApplication().appInfo.version;
+                    if (res.serviceVersion !== appVersion) {
+                        setStatus('An old TizenTube service (' + (res.serviceVersion || 'before 2.1.6') + ') is still running. Restart the TV: hold the power button until you see the Samsung logo.');
+                        return;
+                    }
+                    // Tizen 9 and 10: open YouTube through the service's proxy, which adds the userscript.
+                    // The debugger way (exit, relaunch in debug mode, inject) is unreliable there: the TV
+                    // refuses the debug launch or leaves the app running hidden, and then it can't be
+                    // opened again until the TV restarts.
+                    if (platformMajor() >= 9) {
+                        setStatus('Opening YouTube…');
+                        location.href = proxyUrl;
+                        return;
+                    }
+                    if (res.debuggerFailed) {
+                        setStatus('Debugger did not attach, opening without it…');
+                        showServiceLog();
+                        setTimeout(() => {
+                            location.href = `http://localhost:8100/tv?additionalDataUrl=http%3A%2F%2Flocalhost%3A8100%2Fdial%2Fapps%2FYouTube${args ? `&${args}` : ''}`;
+                        }, 8000);
+                    } else if (res.canConnectToDaemon && !res.isConnecting) {
+                        setStatus('Relaunching in debug mode…');
+                        fetch(`http://localhost:8100/tizentube/debugger${args ? `?${args}` : ''}`)
+                            .then(r => r.json())
+                            .then(r => {
+                                // Exit only if the service took the request; otherwise a relaunch is
+                                // already under way and this page is (or will be) the debugged one.
+                                if (r.ok) tizen.application.getCurrentApplication().exit();
+                                else setTimeout(() => useInjectorOrProxy(tries + 1), 1000);
+                            })
+                            .catch(() => setTimeout(() => useInjectorOrProxy(tries + 1), 1000));
+                    } else if (res.canConnectToDaemon && res.isConnecting) {
+                        // This is the debug relaunch: the service attaches and opens YouTube.
+                        setStatus('Attaching debugger… ' + Math.round((Date.now() - pageStartedAt) / 1000) + ' s');
+                        if (tries < 60) setTimeout(() => useInjectorOrProxy(tries + 1), 1000);
+                        else setStatus('The debugger did not attach. Send a photo of this screen.');
+                    } else {
+                        setStatus(res.restApiFailed ? 'TV REST API not answering, opening without debugger…' : 'Developer mode Host PC IP is not 127.0.0.1, opening without debugger…');
+                        location.href = `http://localhost:8100/tv?additionalDataUrl=http%3A%2F%2Flocalhost%3A8100%2Fdial%2Fapps%2FYouTube${args ? `&${args}` : ''}`;
+                    }
+                }).catch(() => {
+                    if (tries < 30) setTimeout(() => useInjectorOrProxy(tries + 1), 1000);
+                    else setStatus('Service is not answering. Press Back and open TizenTube again.');
+                });
         }
 
         function platformMajor() {
@@ -91,11 +150,12 @@
         // Waits until the service answers on port 8100, then continues. The first start after
         // installing can take a while, so don't reload in a loop while it comes up.
         function waitForService(tries) {
+            setStatus('Waiting for the TizenTube service… ' + Math.round((Date.now() - pageStartedAt) / 1000) + ' s');
             fetch('http://localhost:8100/tizentube/getState')
                 .then(function () { useInjectorOrProxy(); })
                 .catch(function () {
                     if (tries > 1) setTimeout(function () { waitForService(tries - 1); }, 1000);
-                    else alert("TizenTube service did not start (nothing answers on port 8100).");
+                    else setStatus('TizenTube service did not start (nothing answers on port 8100).');
                 });
         }
 
@@ -107,7 +167,7 @@
                     useInjectorOrProxy();
                 },
                 function (e) {
-                    alert("Launch Service failed: " + e.message);
+                    setStatus("Launch Service failed: " + e.message);
                 }
             );
         }
@@ -117,6 +177,7 @@
         // as long as the page lives, and stop() is never called.
         function startWithWrtService() {
             let done = false;
+            setStatus('Starting the TizenTube service…');
             const go = function () {
                 if (done) return;
                 done = true;
@@ -151,6 +212,12 @@
     <div class="progress-container">
         <div class="progress-bar"></div>
     </div>
+    <div id="tt-status"
+        style="color: #BBBBBB; font-size: 28px; font-family: Roboto,Arial,Helvetica,sans-serif; margin-top: 32px;">
+        Starting…
+    </div>
+    <pre id="tt-log"
+        style="color: #DDDDDD; background: #1f1f1f; font-size: 22px; line-height: 1.35; font-family: monospace; margin-top: 24px; padding: 0; max-width: 1760px; white-space: pre-wrap; text-align: left;"></pre>
 </body>
 
 </html>

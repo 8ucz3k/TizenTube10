@@ -43,12 +43,6 @@ jobs:
           fi
           echo "RELEASE_VERSION=$TAG" >> $GITHUB_ENV
 
-      - name: Install modules, transpile service and build service for DIAL
-        working-directory: service
-        run: |
-          npm install
-          npx rollup -c rollup.config.js
-
       - name: Install modules, transpile service and build service
         working-directory: standalone/service
         run: |
@@ -60,38 +54,21 @@ jobs:
         run: |
           echo "${{ secrets.TIZEN_AUTHOR_KEY }}" | base64 -d > "${GITHUB_WORKSPACE}/TizenTube-author.p12"
 
-      - name: Build TizenTube Cobalt
-        working-directory: standalone
-        run: |
-          mkdir release
-          tizenjs build . -t wgt -o release/TizenTubeCobalt.wgt --author "${GITHUB_WORKSPACE}/TizenTube-author.p12" --authorPwd '${{ secrets.TIZEN_AUTHOR_KEY_PW }}' -p public --ignore node_modules,/.*\.wgt$/,/userwidget/,/release/
-
-      - name: Change config.xml to use http://tizentube:8101 as the proxy server for Cobalt
-        working-directory: standalone/service
-        run: |
-          node build-service.js set-cobalt-proxy
-
-      - name: Build TizenTube Cobalt with http://tizentube:8101 as the proxy server
-        working-directory: standalone
-        run: |
-          tizenjs build . -t wgt -o release/TizenTubeCobaltTizenTubeProxyAddress.wgt --author "${GITHUB_WORKSPACE}/TizenTube-author.p12" --authorPwd '${{ secrets.TIZEN_AUTHOR_KEY_PW }}' -p public --ignore node_modules,/.*\.wgt$/,/userwidget/,/release/
-
-      - name: Remove Cobalt flags from config.xml for Old Tizen build
+      # This fork releases only the build for Tizen 9 and 10: a web app without Cobalt that starts its
+      # own service through wrt:service and opens YouTube through the service's proxy.
+      - name: Remove Cobalt flags from config.xml
         working-directory: standalone/service
         run: |
           node build-service.js remove-cobalt-flags
+          rm -f ../config.xml.bak
 
-      - name: Build TizenTube For Old Tizen (without Cobalt)
+      - name: Build TizenTube for Tizen 9 and 10
         working-directory: standalone
         run: |
-          tizenjs build . -t wgt -o release/TizenTubeOld.wgt --author "${GITHUB_WORKSPACE}/TizenTube-author.p12" --authorPwd '${{ secrets.TIZEN_AUTHOR_KEY_PW }}' -p public --ignore node_modules,/.*\.wgt$/,/userwidget/,/release/
+          mkdir release
+          tizenjs build . -t wgt -o release/TizenTube-Tizen9-10.wgt --author "${GITHUB_WORKSPACE}/TizenTube-author.p12" --authorPwd '${{ secrets.TIZEN_AUTHOR_KEY_PW }}' -p public --ignore node_modules,/.*\.wgt$/,/userwidget/,/release/
 
-      - name: Name the build without Cobalt for Tizen 9 and 10 too
-        working-directory: standalone
-        run: |
-          cp release/TizenTubeOld.wgt release/TizenTube-Tizen9-10.wgt
-
-      - name: Upload TizenTube package artifact for Old Tizen
+      - name: Upload TizenTube package artifact
         uses: actions/upload-artifact@v4
         with:
             name: app-${{ github.sha }}

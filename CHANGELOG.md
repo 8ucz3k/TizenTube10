@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.2.0
+
+This release has one file: **TizenTube-Tizen9-10.wgt**, for Samsung TVs with Tizen 9 and 10 (2025 and 2026). The Cobalt builds and the build for older TVs are no longer part of this fork's releases.
+
+### Fixed
+- TizenTube opens again after you leave it with Back and use another app. On Tizen 10, YouTube's `window.close()` froze the app until the TV restarted; TizenTube now closes the app through the TV's own API instead.
+- TizenTube opens YouTube through its service's proxy on Tizen 9 and 10 and no longer relaunches itself in debug mode, which the TV often refused. Developer mode is no longer needed after installing.
+- The service no longer gets stuck while connecting, and always closes its sdb connection, which could block Apps2Samsung until the TV restarted.
+
+### Added
+- The loading screen shows what TizenTube is doing, and the service log if starting takes long.
+- If an older TizenTube service is still running after an update, the loading screen asks you to restart the TV.
+
+### Notes
+- After installing or updating, restart the TV once (hold the power button until you see the startup logo).
+- Uninstall an older TizenTube (Cobalt build or TizenTube Starter) before installing.
+
 ## v2.1.3
 
 ### Fixed

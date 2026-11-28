@@ -5,6 +5,8 @@
     <sub> TizenTube logo, banner and README by <a href="https://github.com/Zyborg777">@Zyborg777</a> </sub>
 </p>
 
+> **This fork** releases TizenTube for Samsung TVs with **Tizen 9 and 10** (2025 and 2026 models) as a single file, **TizenTube-Tizen9-10.wgt**. See the [installation guide](docs/README.md).
+
 **TizenTube** is a TizenBrew module that enhances your favourite streaming websites viewing experience by removing ads and adding support for Sponsorblock. **Now works as a standalone app!**
 
 ** **
