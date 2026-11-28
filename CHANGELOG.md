@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.1.3
+
+### Fixed
+- Standalone TizenTube now starts its service on Tizen 9 and Tizen 10 by itself, through `wrt:service`, the same way TizenBrew does. Install **TizenTube-Tizen9-10.wgt** on these TVs (the same build as TizenTubeOld.wgt, without Cobalt).
+
+### Removed
+- TizenTube Starter is no longer part of the release. If you installed it, uninstall it.
+
+The Cobalt builds still can't start their proxy on Tizen 9 and 10, because the TV opens Cobalt directly and never runs TizenTube's own page.
+
 ## v2.1.2
 
 ### Fixed

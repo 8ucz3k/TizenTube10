@@ -83,16 +83,62 @@
                 }).catch(() => window.location.reload());
         }
 
-        tizen.application.launchAppControl(
-            new tizen.ApplicationControl("http://tizen.org/appcontrol/operation/service"),
-            serviceId,
-            function () {
-                useInjectorOrProxy();
-            },
-            function (e) {
-                alert("Launch Service failed: " + e.message);
-            }
-        );
+        function platformMajor() {
+            try { return parseInt(tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version'), 10) || 0; }
+            catch (e) { return 0; }
+        }
+
+        // Waits until the service answers on port 8100, then continues. The first start after
+        // installing can take a while, so don't reload in a loop while it comes up.
+        function waitForService(tries) {
+            fetch('http://localhost:8100/tizentube/getState')
+                .then(function () { useInjectorOrProxy(); })
+                .catch(function () {
+                    if (tries > 1) setTimeout(function () { waitForService(tries - 1); }, 1000);
+                    else alert("TizenTube service did not start (nothing answers on port 8100).");
+                });
+        }
+
+        function startWithAppControl() {
+            tizen.application.launchAppControl(
+                new tizen.ApplicationControl("http://tizen.org/appcontrol/operation/service"),
+                serviceId,
+                function () {
+                    useInjectorOrProxy();
+                },
+                function (e) {
+                    alert("Launch Service failed: " + e.message);
+                }
+            );
+        }
+
+        // Tizen 9 and 10 ignore launchAppControl for web services; they start them with the
+        // Service class from the wrt:service module. The Service object is kept on window for
+        // as long as the page lives, and stop() is never called.
+        function startWithWrtService() {
+            let done = false;
+            const go = function () {
+                if (done) return;
+                done = true;
+                if (typeof window.tbWrtService !== 'function') return startWithAppControl();
+                try {
+                    window.tbService = new window.tbWrtService(serviceId);
+                    const started = window.tbService.start();
+                    if (started && typeof started.catch === 'function') started.catch(function () {});
+                } catch (e) { /* the service may already be running; wait for it anyway */ }
+                waitForService(30);
+            };
+            window.addEventListener('tb-wrt-service', go);
+            setTimeout(go, 3000);
+            const s = document.createElement('script');
+            s.type = 'module';
+            s.text = "import { Service } from 'wrt:service'; window.tbWrtService = Service; window.dispatchEvent(new Event('tb-wrt-service'));";
+            s.onerror = go;
+            document.head.appendChild(s);
+        }
+
+        if (platformMajor() >= 9) startWithWrtService();
+        else startWithAppControl();
     </script>
 </head>
 

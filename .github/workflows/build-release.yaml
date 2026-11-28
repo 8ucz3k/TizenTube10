@@ -66,15 +66,6 @@ jobs:
           mkdir release
           tizenjs build . -t wgt -o release/TizenTubeCobalt.wgt --author "${GITHUB_WORKSPACE}/TizenTube-author.p12" --authorPwd '${{ secrets.TIZEN_AUTHOR_KEY_PW }}' -p public --ignore node_modules,/.*\.wgt$/,/userwidget/,/release/
 
-      - name: Build TizenTube Starter (starts the proxy service on Tizen 9/10)
-        working-directory: standalone
-        run: |
-          mkdir -p starter/service/dist
-          cp service/dist/index.js starter/service/dist/index.js
-          cp icon.png starter/icon.png
-          cd starter
-          tizenjs build . -t wgt -o ../release/TizenTubeStarter.wgt --author "${GITHUB_WORKSPACE}/TizenTube-author.p12" --authorPwd '${{ secrets.TIZEN_AUTHOR_KEY_PW }}' -p public --ignore node_modules,/.*\.wgt$/
-
       - name: Change config.xml to use http://tizentube:8101 as the proxy server for Cobalt
         working-directory: standalone/service
         run: |
@@ -94,6 +85,11 @@ jobs:
         working-directory: standalone
         run: |
           tizenjs build . -t wgt -o release/TizenTubeOld.wgt --author "${GITHUB_WORKSPACE}/TizenTube-author.p12" --authorPwd '${{ secrets.TIZEN_AUTHOR_KEY_PW }}' -p public --ignore node_modules,/.*\.wgt$/,/userwidget/,/release/
+
+      - name: Name the build without Cobalt for Tizen 9 and 10 too
+        working-directory: standalone
+        run: |
+          cp release/TizenTubeOld.wgt release/TizenTube-Tizen9-10.wgt
 
       - name: Upload TizenTube package artifact for Old Tizen
         uses: actions/upload-artifact@v4
